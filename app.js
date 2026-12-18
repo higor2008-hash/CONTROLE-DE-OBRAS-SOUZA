@@ -125,13 +125,30 @@
         <span class="seta">›</span>
       </button>`; };
     app.innerHTML = header() + msgs() + `<p class="muted" style="margin:0 0 14px">Escolha onde você quer entrar.</p>
-      <div class="areas">${card("prefeitura", `<img src="img/logo-prefeitura.png" alt="Prefeitura de Edealina" width="900" height="272">`)}${card("pessoal", `<img src="img/marca-higor.svg" alt="" width="72" height="72"><span class="area-nome"><b>Higor Rodrigues de Souza</b>Engenheiro Civil</span>`)}</div>`;
+      <div class="areas">${card("prefeitura", `<img src="img/logo-prefeitura.png" alt="Prefeitura de Edealina" width="900" height="272">`)}${card("pessoal", `<img src="img/marca-higor.svg" alt="" width="72" height="72"><span class="area-nome"><b>Higor Rodrigues de Souza</b>Engenheiro Civil</span>`)}</div>
+      <h3 style="margin:28px 0 12px">Ferramentas</h3>
+      <div class="areas"><button class="area-card area-ferramenta" data-act="patologias">
+        <span class="area-txt"><span class="eyebrow">Inspeção</span><b>Diagnóstico de patologia por foto</b><span class="muted">Fotografe fissuras, manchas, infiltração ou ferragem exposta e receba hipóteses com causas, gravidade, ensaios, reparo e normas, com relatório em PDF.</span></span>
+        <span class="seta">›</span>
+      </button></div>`;
+  }
+  /* Ferramenta de patologia por foto (patologias.js, carregado na primeira vez que abre) */
+  function renderPatologias() {
+    if (app.querySelector("#pat-raiz")) return;
+    app.innerHTML = `<header class="top"><div class="titulo"><div class="eyebrow">Ferramentas · Inspeção</div><h1>Diagnóstico de patologia por foto</h1></div>
+      <div class="head-btns"><button class="ghost-claro" data-act="inicio">‹ Início</button></div></header><div id="pat-raiz"><div class="empty">Carregando…</div></div>`;
+    const raiz = app.querySelector("#pat-raiz");
+    ["click", "input", "change", "submit"].forEach(t => raiz.addEventListener(t, ev => ev.stopPropagation()));
+    (window.PatologiasApp ? Promise.resolve() : loadScript("patologias.js"))
+      .then(() => { if (raiz.isConnected) window.PatologiasApp.montar(raiz, { get sample() { return state.sample; }, get downloads() { return state.downloads; } }); })
+      .catch(() => { raiz.innerHTML = `<div class="msg err">Não foi possível abrir a ferramenta. Recarregue a página.</div>`; });
   }
   const msgs = () => (state.error ? `<div class="msg err">${esc(state.error)}</div>` : "") + (state.warn ? `<div class="msg warn">${esc(state.warn)}</div>` : "") + (state.info ? `<div class="msg info">${esc(state.info)}</div>` : "");
 
   function render() {
     const y = window.scrollY;
     if (state.view === "editar") { renderForm(); return; }
+    if (state.view === "patologias") { renderPatologias(); return; }
     if (state.view === "inicio" || (state.view === "lista" && !state.area)) { state.view = "inicio"; renderInicio(); return; }
     if (state.view !== "lista") { const o = curObra(); if (o) { renderFicha(o); rotularTabelas(); mostrarAba(); if (state.tab === "orcamento") orcResultados(); window.scrollTo(0, y); return; } state.view = "lista"; }
     renderLista();
@@ -2262,7 +2279,8 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
     if (a === "prev-fechar") { state.preview = null; return render(); }
     if (a === "prev-baixar") return baixarOriginal();
     if (a === "voltar") { if (o) state.area = areaDe(o); try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} return go("lista"); }
-    if (a === "inicio") { state.area = null; return go("inicio"); }
+    if (a === "inicio") { state.area = null; if (location.hash) { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {} } return go("inicio"); }
+    if (a === "patologias") { try { history.replaceState(null, "", "#patologias"); } catch (e) {} return go("patologias"); }
     if (a === "imp-ler") return lerLicitacao();
     if (a === "nova") { state.impFiles = []; state.editId = null; state.draft = { area: state.area || "prefeitura", situacao: "andamento", caixa: {}, pendencias: [], vistorias: [], aditivos: [], relatorios: [] }; return go("editar"); }
     if (a === "editar") { state.impFiles = []; state.editId = o.id; state.draft = limpo(o); state.draft.coordenadas = coordTxt(o); return go("editar"); }
@@ -2403,6 +2421,7 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
   app.addEventListener("submit", ev => { ev.preventDefault(); salvarObra(); });
 
   const inicial = (location.hash || "").slice(1);
+  if (inicial === "patologias") state.view = "patologias";
   render();
   (async () => {
     const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);

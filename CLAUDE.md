@@ -9,3 +9,4 @@ Site estático (GitHub Pages) + Supabase. Usuário: fiscal de obras; toda a inte
 - Para testar sem Supabase: carregue `style.css` + um stub de `window.claude` + `app.js` numa página local (servida por HTTP, porque o orçamento busca `dados/`).
 - Documentos (PDF/Word) da área pessoal usam `img/marca-higor.png` no lugar do papel timbrado da Prefeitura (`docObra`, `timbrePessoalDocx`).
 - Mudanças no banco: atualize `supabase/schema.sql` de forma que possa ser rodado de novo sem apagar dados.
+- `patologias.js`: ferramenta "Diagnóstico de patologia por foto" (tela inicial > Ferramentas, ou `#patologias`). Carregada sob demanda por `app.js` (view `patologias`), usa `sample` com imagem e `downloads`; histórico só no `localStorage`.
