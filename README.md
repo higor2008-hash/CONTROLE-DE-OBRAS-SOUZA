@@ -81,6 +81,7 @@ Cada obra pertence a uma área (campo **Área** em Editar dados). As obras pesso
 Cada obra tem, além das abas originais:
 
 - **Diário de obra**: tempo, chuva, temperatura, equipe, equipamentos, serviços e ocorrências do dia. O botão **Preencher automático** busca o clima do dia na localização da obra (Open-Meteo), marca feriados (BrasilAPI) e fins de semana, repete a equipe do último dia e puxa as legendas das fotos, as medições e as pendências. **Escrever com Claude** redige os serviços e as ocorrências a partir desses dados e das fotos do dia. Dias impraticáveis e a chuva somada ficam no topo da aba e no relatório geral.
+- **Mão de obra por dia**: no registro do dia, a tabela "Mão de obra do dia" guarda quantos trabalhadores de cada função estão na obra (ex.: 2 pedreiros e 2 serventes), com **Copiar do último dia**. O quadro **Custo da mão de obra** da aba Diário soma, por função, os dias e os homens-dia de toda a obra; digitando a diária de cada função (vale para todos os dias da obra), mostra o total de cada dia e o custo acumulado da obra. O site não põe preço sozinho. Dias antigos que só têm o texto da equipe também entram na conta.
 - **Serviços**: etapas da planilha com valor e % executado; o site calcula o % físico da obra.
 - **Notificações e prazos**: ofícios à empresa com prazo de resposta e documentos com validade (ART, alvará, seguro, licença).
 - **Monitoramento**: alertas na tela inicial e no resumo de cada obra (prazo, visitas, pendências, notificações, medição acima do executado, documentos vencendo).

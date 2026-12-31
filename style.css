@@ -385,3 +385,8 @@ header.top button.ghost-claro:hover { background: rgba(255, 255, 255, .12); }
   header.top .head-btns { width: 100%; }
   header.top .head-btns > button { flex: 1 1 auto; }
 }
+/* Mão de obra do dia (formulário do diário) */
+.mo-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); display: grid; gap: 8px; }
+.mo-box h5 { margin: 0; }
+.mo-box p { margin: 0; }
+.mo-box input { width: 100%; }
