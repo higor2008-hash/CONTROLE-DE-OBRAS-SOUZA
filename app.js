@@ -462,7 +462,7 @@
   const SIT_NOT = { aguardando: "Aguardando resposta", respondida: "Respondida", atendida: "Atendida", sem_resposta: "Sem resposta" };
   const TIPOS_PRAZO = ["ART / RRT", "Alvará de construção", "Seguro-garantia / caução", "Licença ambiental", "Vigência do contrato", "Garantia da obra", "Outro"];
   const REG = {
-    diario: { nome: "registro do diário", novo: () => ({ data: hojeISO(), diaTipo: "", climaManha: "Bom", climaTarde: "Bom", chuva: "", temperatura: "", impraticavel: "nao", efetivo: "", equipe: "", responsavel: "", equipamentos: "", servicos: "", ocorrencias: "" }),
+    diario: { nome: "registro do diário", novo: () => ({ data: hojeISO(), diaTipo: "", climaManha: "Bom", climaTarde: "Bom", chuva: "", temperatura: "", impraticavel: "nao", efetivo: "", equipe: "", responsavel: "", equipamentos: "", servicos: "", ocorrencias: "", maoObra: [] }),
       campos: [["data", "Data", "date"], ["diaTipo", "Dia", "text", "Ex.: Segunda-feira ou Feriado"], ["climaManha", "Tempo de manhã", CLIMA], ["climaTarde", "Tempo à tarde", CLIMA],
         ["chuva", "Chuva no dia (mm)", "number"], ["temperatura", "Temperatura", "text", "Ex.: mín. 18 °C / máx. 31 °C"], ["impraticavel", "Dia impraticável?", { nao: "Não, houve trabalho", sim: "Sim, sem condições de trabalho" }], ["efetivo", "Trabalhadores na obra", "number"],
         ["equipe", "Equipe (funções)", "text", "Ex.: 1 encarregado, 4 pedreiros, 6 serventes"], ["responsavel", "Responsável da empresa no dia", "text", "Nome do engenheiro ou mestre da contratada"], ["equipamentos", "Equipamentos e materiais recebidos", "text", "Ex.: betoneira, 2 caminhões de areia"],
@@ -489,20 +489,103 @@
       if (t === "textarea") return `<label class="f wide">${lb}<textarea id="${id}" data-reg="${k}" rows="3" placeholder="${esc(ph || "")}">${esc(it[k])}</textarea></label>`;
       return `<label class="f">${lb}<input id="${id}" data-reg="${k}" type="${t}" ${t === "number" ? 'step="any" inputmode="decimal"' : ""} value="${esc(it[k])}" placeholder="${esc(ph || "")}"></label>`;
     };
-    return `<div class="panel"><h4>${it.id ? "Editar" : "Novo"} ${L.nome}</h4>${r.lista === "diario" ? blocoDiaAuto() : ""}<div class="grid">${L.campos.map(campo).join("")}</div>
+    return `<div class="panel"><h4>${it.id ? "Editar" : "Novo"} ${L.nome}</h4>${r.lista === "diario" ? blocoDiaAuto() : ""}<div class="grid">${L.campos.map(campo).join("")}</div>${r.lista === "diario" ? formMaoObra(it) : ""}
       <div class="btns end" style="margin-top:10px"><button data-act="reg-cancel">Cancelar</button><button class="primary" data-act="reg-save" ${state.busy ? "disabled" : ""}>${state.busy === "reg" ? "Salvando…" : "Salvar"}</button></div></div>`;
   }
   const botaoNovo = (lista, txt) => canWrite() && !state.reg ? `<button class="primary" data-reg-new="${lista}">${txt}</button>` : "";
   const acoesReg = (lista, x) => canWrite() ? `<div class="btns"><button class="sm" data-reg-edit="${lista}:${esc(x.id)}">Editar</button>${yesNo(`reg:${lista}:${x.id}`, "Excluir")}</div>` : "";
   const porData = (arr, k = "data") => [...(arr || [])].sort((a, b) => String(b[k]).localeCompare(String(a[k])));
 
+  /* ---------- Mão de obra por dia: quantos de cada função, valor da diária por função e custo acumulado da obra ---------- */
+  const FUNCOES_MO = ["Encarregado", "Mestre de obras", "Pedreiro", "Servente", "Carpinteiro", "Armador", "Eletricista", "Encanador", "Pintor", "Azulejista", "Gesseiro", "Serralheiro", "Operador de máquina", "Motorista", "Ajudante"];
+  /* chave da função sem acento, minúscula e no singular ("Pedreiros" = "pedreiro") */
+  const chaveMO = f => { let k = String(f || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+    k = k.split(" ").map(w => w.length > 3 ? w.replace(/(r|l|z)es$/, "$1").replace(/s$/, "") : w).join(" "); return k; };
+  const nomeMO = f => { const t = String(f || "").trim(), pad = FUNCOES_MO.find(x => chaveMO(x) === chaveMO(t)); return pad || t.charAt(0).toUpperCase() + t.slice(1); };
+  /* lista do dia: a tabela de mão de obra; se o dia antigo só tem o texto da equipe, lê o texto ("2 pedreiros, 2 serventes") */
+  const moDoTexto = txt => maoDeObra(txt).filter(([, n]) => n > 0).map(([funcao, qtd]) => ({ funcao: nomeMO(funcao), qtd }));
+  const moDia = d => { const l = (d.maoObra || []).filter(m => String(m.funcao || "").trim() && Number(m.qtd) > 0).map(m => ({ funcao: nomeMO(m.funcao), qtd: Number(m.qtd) }));
+    return l.length ? l : moDoTexto(d.equipe); };
+  const valorMO = (o, f) => { const v = (o.valoresMO || {})[chaveMO(f)]; return isNum(v) ? Number(v) : null; };
+  function totalMODia(o, d) {
+    const l = moDia(d); let total = 0, faltam = 0;
+    l.forEach(m => { const v = valorMO(o, m.funcao); if (v === null) faltam++; else total += v * m.qtd; });
+    return { lista: l, total, faltam, pessoas: l.reduce((a, m) => a + m.qtd, 0) };
+  }
+  function custoMO(o) {
+    const f = {}; let total = 0, faltam = 0;
+    (o.diario || []).forEach(d => moDia(d).forEach(m => {
+      const k = chaveMO(m.funcao), x = f[k] || (f[k] = { chave: k, funcao: m.funcao, dias: 0, homensDia: 0 });
+      x.dias++; x.homensDia += m.qtd;
+    }));
+    Object.entries(o.valoresMO || {}).forEach(([k]) => { if (!f[k]) f[k] = { chave: k, funcao: nomeMO(k), dias: 0, homensDia: 0 }; });
+    const linhas = Object.values(f).sort((a, b) => b.homensDia - a.homensDia).map(x => {
+      const v = valorMO(o, x.funcao), custo = v === null ? null : v * x.homensDia;
+      if (custo === null) { if (x.homensDia) faltam++; } else total += custo;
+      return { ...x, valor: v, custo };
+    });
+    return { linhas, total, faltam, homensDia: linhas.reduce((a, x) => a + x.homensDia, 0) };
+  }
+  const moCel = (v, vazio) => v === null ? (vazio === "—" ? "—" : `<span class="muted small">${vazio}</span>`) : brl(v);
+  const moTot = (tot, falta) => `<b>${brl(tot)}</b>${falta ? `<div class="small muted">sem as funções sem valor</div>` : ""}`;
+  /* atualiza só os números da tabela do formulário, sem redesenhar a tela (não tira o cursor do campo) */
+  function atualizaMOForm() {
+    const o = curObra() || {}, l = (state.reg && state.reg.item.maoObra) || []; let tot = 0, pes = 0, falta = false;
+    l.forEach((m, i) => {
+      const v = valorMO(o, m.funcao), q = Number(m.qtd) || 0, sub = v === null ? null : v * q;
+      pes += q; if (sub === null) { if (q && String(m.funcao || "").trim()) falta = true; } else tot += sub;
+      const cv = document.getElementById("mo-v-" + i), cs = document.getElementById("mo-s-" + i);
+      if (cv) cv.innerHTML = moCel(v, "sem valor"); if (cs) cs.innerHTML = moCel(sub, "—");
+    });
+    const cp = document.getElementById("mo-pes"), ct = document.getElementById("mo-tot");
+    if (cp) cp.innerHTML = `<b>${pes}</b>`; if (ct) ct.innerHTML = moTot(tot, falta);
+  }
+  function formMaoObra(it) {
+    const o = curObra() || {}, l = it.maoObra || (it.maoObra = []);
+    const funcoes = [...new Set([...FUNCOES_MO, ...Object.keys(o.valoresMO || {}).map(nomeMO), ...(o.diario || []).flatMap(d => moDia(d).map(m => m.funcao))])];
+    let tot = 0, pes = 0, falta = false;
+    const linhas = l.map((m, i) => {
+      const v = valorMO(o, m.funcao), q = Number(m.qtd) || 0, sub = v === null ? null : v * q;
+      pes += q; if (sub === null) { if (q && String(m.funcao || "").trim()) falta = true; } else tot += sub;
+      return `<tr><td data-label="Função"><input data-mo-i="${i}" data-mo-k="funcao" list="mo-funcoes" value="${esc(m.funcao || "")}" placeholder="Ex.: Pedreiro"></td>
+        <td data-label="Quantidade" class="r"><input data-mo-i="${i}" data-mo-k="qtd" type="number" min="0" step="1" inputmode="numeric" value="${esc(m.qtd ?? "")}" style="width:90px"></td>
+        <td data-label="Diária (R$)" class="r num" id="mo-v-${i}">${moCel(v, "sem valor")}</td>
+        <td data-label="Total" class="r num" id="mo-s-${i}">${moCel(sub, "—")}</td>
+        <td><button class="ghost sm" data-mo-del="${i}" title="Tirar esta função">Tirar</button></td></tr>`;
+    }).join("");
+    return `<div class="mo-box"><h5>Mão de obra do dia</h5>
+      <p class="small muted">Quantos trabalhadores de cada função estão na obra hoje. O valor da diária de cada função fica no quadro "Custo da mão de obra", nesta aba.</p>
+      <datalist id="mo-funcoes">${funcoes.map(f => `<option value="${esc(f)}">`).join("")}</datalist>
+      ${l.length ? `<div class="tbl"><table class="cards"><thead><tr><th>Função</th><th class="r">Quantidade</th><th class="r">Diária</th><th class="r">Total do dia</th><th></th></tr></thead><tbody>${linhas}</tbody>
+        <tfoot><tr><td data-label="Total"><b>Total do dia</b></td><td data-label="Pessoas" class="r num" id="mo-pes"><b>${pes}</b></td><td></td><td data-label="Custo" class="r num" id="mo-tot">${moTot(tot, falta)}</td><td></td></tr></tfoot></table></div>` : ""}
+      <div class="btns"><button class="sm" data-act="mo-add">+ Adicionar função</button>${l.length ? "" : `<button class="sm" data-act="mo-anterior">Copiar do último dia</button>`}${!l.length && moDoTexto(it.equipe).length ? `<button class="sm" data-act="mo-texto">Ler do campo Equipe</button>` : ""}</div></div>`;
+  }
+  function linhaMODia(o, x) {
+    const t = totalMODia(o, x); if (!t.lista.length) return "";
+    return `<p><span class="lbl">Mão de obra</span>${esc(t.lista.map(m => `${m.qtd} ${m.funcao.toLowerCase()}`).join(", "))} · ${t.pessoas} pessoa(s) · <b>${brl(t.total)}</b> no dia${t.faltam ? ` <span class="muted small">(falta o valor de ${t.faltam} função(ões))</span>` : ""}</p>`;
+  }
+  function blocoCustoMO(o) {
+    const c = custoMO(o); if (!c.linhas.length) return "";
+    const ed = canWrite();
+    return `<section class="blk"><header><h3>Custo da mão de obra</h3><span class="muted small">soma de todos os dias do diário</span></header>
+      <p class="small muted">Diária = quanto se paga por dia a um trabalhador da função. ${ed ? "Digite o valor de cada função; ele vale para todos os dias desta obra." : ""} O site não põe preço sozinho.</p>
+      <div class="tbl"><table class="cards"><thead><tr><th>Função</th><th class="r">Diária (R$)</th><th class="r">Dias com a função</th><th class="r">Homens-dia</th><th class="r">Custo total</th></tr></thead><tbody>
+        ${c.linhas.map(x => `<tr><td data-label="Função">${esc(x.funcao)}</td>
+          <td data-label="Diária (R$)" class="r">${ed ? `<input data-mo-valor="${esc(x.chave)}" type="number" min="0" step="0.01" inputmode="decimal" value="${x.valor === null ? "" : x.valor}" placeholder="R$ / dia" style="width:120px">` : x.valor === null ? "—" : brl(x.valor)}</td>
+          <td data-label="Dias" class="r num">${x.dias}</td><td data-label="Homens-dia" class="r num">${x.homensDia}</td>
+          <td data-label="Custo total" class="r num">${x.custo === null ? `<span class="muted small">sem diária</span>` : brl(x.custo)}</td></tr>`).join("")}</tbody>
+        <tfoot><tr><td data-label="Total"><b>Total da obra</b></td><td></td><td></td><td data-label="Homens-dia" class="r num"><b>${c.homensDia}</b></td><td data-label="Custo total" class="r num"><b>${brl(c.total)}</b>${c.faltam ? `<div class="small muted">falta a diária de ${c.faltam} função(ões)</div>` : ""}</td></tr></tfoot></table></div>
+    </section>`;
+  }
+
   function tabDiario(o) {
     const dias = porData(o.diario), fotosDia = d => (o.fotos || []).filter(f => f.data === d);
-    return `${formReg()}${resumoDiario(o)}${blocoPeriodo(o)}
+    return `${formReg()}${resumoDiario(o)}${blocoCustoMO(o)}${blocoPeriodo(o)}
       <section class="blk"><header><h3>Diário de obra</h3>${botaoNovo("diario", "+ Registrar dia")}</header>
         ${dias.length ? dias.map(x => { const fs = fotosDia(x.data); return `<article class="dia">
           <header><b class="mono">${dt(x.data)}</b>${x.diaTipo ? `<span class="small">${esc(x.diaTipo)}</span>` : ""}${x.impraticavel === "sim" ? `<span class="pill s-warn">Dia impraticável</span>` : ""}<span class="muted small">${esc(x.climaManha || "—")} de manhã · ${esc(x.climaTarde || "—")} à tarde${isNum(x.chuva) ? ` · ${esc(x.chuva)} mm` : ""}${x.temperatura ? ` · ${esc(x.temperatura)}` : ""}${isNum(x.efetivo) ? ` · ${esc(x.efetivo)} trabalhador(es)` : ""}</span></header>
           ${x.equipe ? `<p><span class="lbl">Equipe</span>${esc(x.equipe)}</p>` : ""}
+          ${linhaMODia(o, x)}
           ${x.equipamentos ? `<p><span class="lbl">Equipamentos e materiais</span>${esc(x.equipamentos)}</p>` : ""}
           ${x.servicos ? `<p><span class="lbl">Serviços executados</span><span class="note">${esc(x.servicos)}</span></p>` : ""}
           ${x.ocorrencias ? `<p><span class="lbl">Ocorrências</span><span class="note">${esc(x.ocorrencias)}</span></p>` : ""}
@@ -551,7 +634,8 @@
     const sem = SEMANA[new Date(dia + "T12:00:00").getDay()];
     it.diaTipo = feriado ? `Feriado: ${feriado}` : sem; feito.push("dia da semana e feriados");
     const ant = porData(o.diario).find(x => x.data < dia && x.id !== it.id);
-    if (ant) { ["efetivo", "equipe", "equipamentos", "responsavel"].forEach(k => { if (!String(it[k] ?? "").trim() && ant[k] !== null && ant[k] !== undefined) it[k] = String(ant[k]); }); feito.push(`equipe do dia ${dt(ant.data)}`); }
+    if (ant) { ["efetivo", "equipe", "equipamentos", "responsavel"].forEach(k => { if (!String(it[k] ?? "").trim() && ant[k] !== null && ant[k] !== undefined) it[k] = String(ant[k]); }); feito.push(`equipe do dia ${dt(ant.data)}`);
+      if (!(it.maoObra || []).length && moDia(ant).length) it.maoObra = moDia(ant).map(m => ({ ...m })); }
     const fotos = (o.fotos || []).filter(f => f.data === dia && f.legenda);
     const vist = (o.vistorias || []).filter(v => v.data === dia && v.obs), meds = (o.medicoes || []).filter(m => m.data === dia);
     if (!String(it.servicos || "").trim() && (fotos.length || vist.length)) { it.servicos = [...vist.map(v => v.obs), ...fotos.map(f => "– " + f.legenda)].join("\n"); feito.push(`${fotos.length} legenda(s) de foto`); }
@@ -1518,7 +1602,7 @@ Responda só com JSON: {"servicos": "serviços executados no dia, um por linha c
       s += tabela(["Turno", "Tempo", "Condição de trabalho"], [["Manhã", d.climaManha || "–", praticavel(d.climaManha)], ["Tarde", d.climaTarde || "–", praticavel(d.climaTarde)]], [2000, 4070, 3000]);
       s += campo("Chuva no dia", isNum(d.chuva) ? `${String(d.chuva).replace(".", ",")} mm` : "") + campo("Temperatura", d.temperatura) + (d.impraticavel === "sim" ? campo("Dia impraticável", "sim, sem condições de trabalho") : "");
       s += secao("2. MÃO DE OBRA");
-      const mo = maoDeObra(d.equipe), tot = mo.reduce((t, [, n]) => t + (n || 0), 0);
+      const mo = (d.maoObra || []).length ? moDia(d).map(m => [m.funcao, m.qtd]) : maoDeObra(d.equipe), tot = mo.reduce((t, [, n]) => t + (n || 0), 0);
       if (mo.length) s += tabela(["Função", ">Quantidade"], [...mo.map(([f, n]) => [f, n === null ? "–" : String(n)]), [{ t: "Total", b: true }, { t: String(tot || d.efetivo || "–"), b: true }]], [6570, 2500]);
       else s += P(isNum(d.efetivo) ? `Efetivo total: ${d.efetivo} trabalhador(es).` : "Mão de obra não informada.");
       s += secao("3. EQUIPAMENTOS E MATERIAIS");
@@ -2208,10 +2292,12 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
       } catch (e) { state.info = ""; state.error = "Não consegui abrir esta foto para descrever."; }
       state.busy = ""; return render();
     }
+    if (t.dataset.moDel !== undefined && state.reg) { state.reg.item.maoObra.splice(Number(t.dataset.moDel), 1); return render(); }
     if (t.dataset.regNew) { state.reg = { lista: t.dataset.regNew, item: REG[t.dataset.regNew].novo() }; state.error = state.info = state.warn = ""; render(); window.scrollTo(0, app.querySelector(".panel")?.offsetTop - 70 || 0); return; }
     if (t.dataset.regEdit) {
       const [lista, id] = t.dataset.regEdit.split(/:(.*)/s), x = (o[lista] || []).find(y => y.id === id); if (!x) return;
       state.reg = { lista, item: JSON.parse(JSON.stringify({ ...REG[lista].novo(), ...x })) }; NUMS.forEach(k => { if (state.reg.item[k] === null) state.reg.item[k] = ""; });
+      if (lista === "diario" && !(state.reg.item.maoObra || []).length) state.reg.item.maoObra = moDoTexto(x.equipe);
       state.error = state.info = state.warn = ""; render(); window.scrollTo(0, app.querySelector(".panel")?.offsetTop - 70 || 0); return;
     }
     if (t.dataset.ask) { state.confirm = t.dataset.ask; return render(); }
@@ -2250,6 +2336,13 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
     // Diário, serviços, notificações e prazos
     if (a === "dia-auto") return diarioAutomatico();
     if (a === "dia-claude") return diarioComClaude();
+    if (a === "mo-add") { state.reg.item.maoObra = [...(state.reg.item.maoObra || []), { funcao: "", qtd: "" }]; return render(); }
+    if (a === "mo-texto") { state.reg.item.maoObra = moDoTexto(state.reg.item.equipe); return render(); }
+    if (a === "mo-anterior") {
+      const it = state.reg.item, ant = porData(o.diario).find(x => x.data <= (it.data || hojeISO()) && x.id !== it.id && moDia(x).length);
+      if (!ant) { state.warn = "Nenhum dia anterior com mão de obra lançada."; return render(); }
+      it.maoObra = moDia(ant).map(m => ({ ...m })); state.warn = ""; state.info = `Mão de obra copiada do dia ${dt(ant.data)}. Confira as quantidades de hoje.`; return render();
+    }
     if (a === "reg-cancel") { state.reg = null; state.error = ""; return render(); }
     if (a === "reg-save") {
       const { lista, item } = state.reg, reg = { ...item };
@@ -2258,6 +2351,12 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
       if (falta) { state.error = falta; return render(); }
       NUMS.forEach(k => { if (k in reg) reg[k] = isNum(reg[k]) ? Number(reg[k]) : null; });
       if (lista === "servicos") reg.percentual = Math.max(0, Math.min(100, reg.percentual || 0));
+      if (lista === "diario") {
+        reg.maoObra = (reg.maoObra || []).map(m => ({ funcao: nomeMO(m.funcao), qtd: Number(m.qtd) || 0 })).filter(m => m.funcao && m.qtd > 0);
+        const pes = reg.maoObra.reduce((s, m) => s + m.qtd, 0);
+        if (pes && reg.efetivo === null) reg.efetivo = pes;
+        if (pes && !String(reg.equipe || "").trim()) reg.equipe = reg.maoObra.map(m => `${m.qtd} ${m.funcao.toLowerCase()}`).join(", ");
+      }
       reg.id = reg.id || uid();
       const atual = o[lista] || [], existe = atual.some(x => x.id === reg.id);
       state.busy = "reg"; state.error = ""; render();
@@ -2357,6 +2456,8 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
     if (el.dataset.andVist) { andDraft(curObra()).vistoria = el.checked; return; }
     if (el.dataset.bind) { const [obj, k] = el.dataset.bind.split("."); if (k) { if (state[obj]) state[obj][k] = el.value; } else state[obj] = el.value; return; }
     if (el.dataset.reg && state.reg) { state.reg.item[el.dataset.reg] = el.value; return; }
+    if (el.dataset.moI !== undefined && state.reg) { state.reg.item.maoObra[Number(el.dataset.moI)][el.dataset.moK] = el.value; return atualizaMOForm(); }
+    if (el.dataset.moValor) return;
     if (el.dataset.servPct) return;
     if (el.dataset.cron !== undefined) { state.cron.linhas[Number(el.dataset.cron)][el.dataset.k] = el.value; return; }
     if (!state.draft) return;
@@ -2374,6 +2475,13 @@ Responda só com JSON: {"_geral": "considerações gerais em 1 ou 2 parágrafos"
     if (el.dataset.bind) { const [obj, k] = el.dataset.bind.split("."); if (k) { if (state[obj]) state[obj][k] = el.value; } else state[obj] = el.value; return; }
     if (el.dataset.cron !== undefined) { state.cron.linhas[Number(el.dataset.cron)][el.dataset.k] = el.value; return render(); }
     if (el.dataset.reg && state.reg) { state.reg.item[el.dataset.reg] = el.value; return; }
+    if (el.dataset.moI !== undefined && state.reg) { state.reg.item.maoObra[Number(el.dataset.moI)][el.dataset.moK] = el.value; return atualizaMOForm(); }
+    if (el.dataset.moValor) {
+      const v = String(el.value).trim() === "" ? null : Math.max(0, Number(String(el.value).replace(",", ".")) || 0);
+      const valoresMO = { ...(o.valoresMO || {}) }; if (v === null) delete valoresMO[el.dataset.moValor]; else valoresMO[el.dataset.moValor] = v;
+      try { await patch(o, { valoresMO }); state.info = "Diária salva."; } catch (e) { state.error = erroTxt(e, "salvar a diária"); }
+      return render();
+    }
     if (el.dataset.servPct) {
       const v = Math.max(0, Math.min(100, Number(el.value) || 0));
       const servicos = (o.servicos || []).map(x => x.id === el.dataset.servPct ? { ...x, percentual: v } : x);
